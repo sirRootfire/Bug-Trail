@@ -49,12 +49,17 @@ export function detectSensitive(body, contentType = '', where = 'response-body')
     });
   } else {
     for (const p of analyzePasswordInputs(text)) if (p.disclosed) add('password', `input[name=${p.field}]`, p._value, { htmlInput: 'type=password', confidence: 'high' });
-    // key/value text such as "Your API key is: abc123" or api_key=abc
-    const kv = /(api[-_ ]?key|access[-_ ]?token|secret[-_ ]?key)\s*(?:is|=|:)\s*["']?([A-Za-z0-9._\-]{12,})/gi; let m;
-    while ((m = kv.exec(text))) if (!isPlaceholder(m[2])) add(/token/i.test(m[1]) ? 'token' : 'api-key', m[1], m[2], { confidence: 'medium' });
+    // key/value text such as "Your API key is: abc123", "api_key=abc", or HTML like
+    // "Your API Key is: <span>abc123…</span>". The (?:<[^>]+>\s*)* allows inline tags (and the
+    // optional "is"/":"/"=") between the label and the value, which a rendered account page uses.
+    const kv = /(api[-_ ]?key|access[-_ ]?token|secret[-_ ]?key)\s*(?:is\b\s*)?[:=]?\s*(?:<[^>]+>\s*)*["']?([A-Za-z0-9._\-]{16,})/gi; let m;
+    while ((m = kv.exec(text))) if (!isPlaceholder(m[2])) add(/token/i.test(m[1]) ? 'token' : 'api-key', m[1].trim(), m[2], { confidence: 'medium' });
     for (const re of KEY_SHAPES) { const x = text.match(re); if (x) add('api-key', 'pattern-match', x[0], { confidence: 'low' }); }
   }
   const seen = new Set();
   return signals.filter((s) => { const k = `${s.category}|${s.field}|${s._value}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
-export const stripValues = (signals) => signals.map(({ _value, ...rest }) => rest);
+// Keeps the full value as `fullValue` (shown in the workspace so the tester can verify and use it)
+// alongside the masked `redacted`. Reports strip `fullValue` (see report.js scrub) so exports never
+// leak a secret, while the UI can reveal it.
+export const stripValues = (signals) => signals.map(({ _value, ...rest }) => ({ ...rest, fullValue: _value }));

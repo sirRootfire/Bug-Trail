@@ -5,8 +5,66 @@ import { detectSensitive, stripValues } from './sensitive.js';
 const isRedirect = (s, redirectDetected) => Boolean(redirectDetected) || [301, 302, 303, 307, 308].includes(s);
 const uid = () => (globalThis.crypto?.randomUUID?.() ?? `f-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
-export const CATEGORIES = ['IDOR', 'BOLA', 'Horizontal Privilege Escalation', 'Vertical Privilege Escalation', 'Mass Assignment', 'Sensitive Data Exposure', 'Redirect Data Leakage', 'Authorization Inconsistency'];
+export const CATEGORIES = ['IDOR', 'BOLA', 'Horizontal Privilege Escalation', 'Vertical Privilege Escalation', 'Mass Assignment', 'Sensitive Data Exposure', 'Redirect Data Leakage', 'Authorization Inconsistency', 'Missing Authentication', 'Security Misconfiguration', 'Information Disclosure'];
 export const STATUSES = ['Potential', 'Needs Verification', 'Verified', 'False Positive', 'Accepted Risk', 'Fixed'];
+export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
+export const severityRank = (s) => { const i = SEVERITIES.indexOf(s); return i < 0 ? SEVERITIES.length : i; };
+
+// Mapping used in the UI and reports so findings speak the language clients and auditors use.
+// OWASP API Security Top 10 (2023) + OWASP Top 10 (2021).
+const OWASP_MAP = {
+  'IDOR': ['API1:2023 Broken Object Level Authorization', 'A01:2021 Broken Access Control'],
+  'BOLA': ['API1:2023 Broken Object Level Authorization', 'A01:2021 Broken Access Control'],
+  'Horizontal Privilege Escalation': ['API1:2023 Broken Object Level Authorization', 'A01:2021 Broken Access Control'],
+  'Authorization Inconsistency': ['API1:2023 Broken Object Level Authorization', 'A01:2021 Broken Access Control'],
+  'Vertical Privilege Escalation': ['API5:2023 Broken Function Level Authorization', 'A01:2021 Broken Access Control'],
+  'Mass Assignment': ['API3:2023 Broken Object Property Level Authorization', 'A01:2021 Broken Access Control'],
+  'Sensitive Data Exposure': ['API3:2023 Broken Object Property Level Authorization', 'A02:2021 Cryptographic Failures / data exposure'],
+  'Redirect Data Leakage': ['API3:2023 Broken Object Property Level Authorization', 'A01:2021 Broken Access Control'],
+  'Missing Authentication': ['API2:2023 Broken Authentication', 'A07:2021 Identification and Authentication Failures'],
+  'Security Misconfiguration': ['API8:2023 Security Misconfiguration', 'A05:2021 Security Misconfiguration'],
+  'Information Disclosure': ['API8:2023 Security Misconfiguration', 'A05:2021 Security Misconfiguration'],
+};
+export const owaspFor = (category) => OWASP_MAP[category] ?? [];
+
+// Where a finding came from — shown as a badge so testers know how much was automated.
+export function findingSource(f) {
+  if (f.source) return f.source;
+  if (f.category === 'Mass Assignment') return 'Mass Assignment test';
+  if (f.requestRefs?.baselineRequestId) return 'Auto Review';
+  if (f.requestRefs?.url) return 'Privilege Review';
+  return 'Manual';
+}
+
+// Passive-check issue (core/passive.js) -> finding. Deduplicated by `passiveKey` in background.js.
+export function passiveFinding(issue) {
+  return { id: uid(), status: 'Potential', source: 'Passive check', passiveKey: issue.key, check: issue.check, title: issue.title, category: issue.category, severity: issue.severity, confidence: issue.confidence,
+    endpoint: issue.endpoint, method: issue.method, host: issue.host, impact: issue.impact, remediation: issue.remediation, evidence: { observation: issue.detail, firstSeenAt: issue.endpoint },
+    occurrences: 1, reproduction: [`Load ${issue.endpoint} on ${issue.host} with the browser's DevTools → Network tab open.`, `Inspect the response: ${issue.detail}`], createdAt: Date.now(), updatedAt: Date.now() };
+}
+
+// Unauthenticated access check: the same GET once with the tab's session cookies and once with
+// none (fetch credentials: "omit"). Public endpoints legitimately answer both, so a match is only
+// "Potential" until someone confirms the data is meant to be private.
+const LOGIN_HINT = /login|sign[-_ ]?in|auth/i;
+export function evaluateAuthCheck({ endpoint, url, withSession, anonymous }) {
+  const okWith = withSession.status >= 200 && withSession.status < 300;
+  const anonOk = anonymous.status >= 200 && anonymous.status < 300 && String(anonymous.body ?? '').trim().length > 2;
+  const anonBlocked = anonymous.status === 401 || anonymous.status === 403 || anonymous.opaqueRedirect || ([301, 302, 303, 307, 308].includes(anonymous.status) && LOGIN_HINT.test(String(anonymous.location ?? '')));
+  if (!okWith) return { outcome: 'baseline-failed', note: `The request failed even with the session (HTTP ${withSession.status ?? 'unknown'}). The app may authenticate with an Authorization header instead of cookies — this check only covers cookie sessions.` };
+  if (anonBlocked) return { outcome: 'protected', note: `Without cookies the server answered ${anonymous.status ?? 'a redirect'} — authentication is enforced.` };
+  if (!anonOk) return { outcome: 'inconclusive', note: `Without cookies the server answered HTTP ${anonymous.status}. Review manually.` };
+  const d = compare(withSession, anonymous);
+  const sameData = !d.changes.some((c) => /value-changed|field-added|field-removed|html-structure|size/.test(c.kind));
+  const sig = detectSensitive(anonymous.body, anonymous.contentType, 'unauthenticated-response');
+  const severity = sig.length ? 'high' : sameData ? 'medium' : 'low';
+  const finding = { id: uid(), source: 'Auth check', title: sig.length ? 'Potential Missing Authentication — Sensitive Data Returned Without Login' : 'Potential Missing Authentication — Endpoint Responds Without Login', category: 'Missing Authentication', status: 'Potential',
+    endpoint, method: 'GET', severity, confidence: sameData ? 'medium' : 'low', semanticDiff: d.changes, sensitiveSignals: stripValues(sig), requestRefs: { url },
+    impact: sameData ? 'The endpoint returned the same data with and without session cookies. If this data is not meant to be public, anyone can read it without an account.' : 'The endpoint returned a successful (but different) response without session cookies. Check whether the anonymous response still contains private data.',
+    reproduction: [`Open a private/incognito window (no login).`, `Request GET ${endpoint} directly.`, 'Compare with the response you get while logged in (see semantic diff).'],
+    remediation: 'Require authentication on this endpoint (deny by default) unless the data is intentionally public.', createdAt: Date.now(), updatedAt: Date.now() };
+  return { outcome: 'open', note: sameData ? 'Same response with and without cookies.' : 'Different response without cookies — review it.', finding };
+}
 
 export function evaluateComparison(input) {
   const { baseline, modified, baseId, modId, endpoint, method = 'GET', sourceIdentity = null, targetIdentity = null, requestRefs = {}, modifiedIdObserved = true } = input;
@@ -76,6 +134,49 @@ export function evaluateVertical({ endpoint, method = 'GET', lowIdentity, highId
 // copies of a generic error page. Everything else is "Potential" — a status-code difference alone
 // never produces a verified finding.
 const DENIAL_HINT = /login|sign[-_ ]?in|denied|forbidden|unauthoriz/i;
+
+// Two-account IDOR / BOLA. The URL was captured while account A (the owner) was browsing, so it
+// carries A's identifier. We re-send that exact URL from account B's live session (the attacker).
+//  - ownerResponse  : A fetching A's own URL (the expected, authorized view).
+//  - attackerResponse: B fetching A's URL.
+// If B is blocked, the object is protected. If B gets a successful response whose body matches what
+// A sees, B is reading A's resource across accounts — a horizontal IDOR. If B succeeds but the body
+// differs, it is only an inconsistency to review (B may just be seeing their own empty view).
+// A match is "Needs Verification", never auto-"Verified": the tester still confirms the data is A's.
+export function evaluateCrossAccount({ endpoint, method = 'GET', ownerIdentity, attackerIdentity, identifier, ownerResponse, attackerResponse, requestRefs = {} }) {
+  const d = compare(ownerResponse, attackerResponse, { modifiedId: identifier });
+  const ownerOk = ownerResponse.status >= 200 && ownerResponse.status < 300;
+  const attackerOk = attackerResponse.status >= 200 && attackerResponse.status < 300 && (attackerResponse.body ?? '').length > 2;
+  const attackerDenied = attackerResponse.status === 401 || attackerResponse.status === 403 || Boolean(attackerResponse.opaqueRedirect) || (isRedirect(attackerResponse.status) && DENIAL_HINT.test(String(attackerResponse.location ?? '')));
+  // "Reached A's object" = B got a 2xx whose body is essentially A's (no meaningful differences, and
+  // if A's identifier appears literally it also appears in B's body).
+  const bodiesMatch = ownerOk && attackerOk && !d.changes.some((c) => /value-changed|field-added|field-removed|html-structure|size/.test(c.kind));
+  const idReflected = identifier != null && String(attackerResponse.body ?? '').includes(String(identifier));
+  const reachedOwnerObject = bodiesMatch && (identifier == null || idReflected);
+  const sig = detectSensitive(attackerResponse.body, attackerResponse.contentType, 'cross-account-response');
+
+  let outcome, title, status, severity, confidence, impact;
+  if (!ownerOk) { outcome = 'baseline-failed'; }
+  else if (attackerDenied) { outcome = 'protected'; }
+  else if (reachedOwnerObject) {
+    outcome = 'idor'; title = 'Potential IDOR / BOLA — Cross-Account Object Access'; status = 'Needs Verification';
+    severity = sig.length ? 'high' : 'high'; confidence = 'medium';
+    impact = `Account "${attackerIdentity}" received the same object that owner "${ownerIdentity}" sees at ${method} ${endpoint}${identifier != null ? ` (identifier "${identifier}")` : ''}. If that object belongs to "${ownerIdentity}", object-level authorization is missing. Confirm the data is the owner's before rating it Verified.`;
+  } else if (attackerOk) {
+    outcome = 'differs'; title = 'Potential Authorization Inconsistency — Cross-Account'; status = 'Potential';
+    severity = 'low'; confidence = 'low';
+    impact = `Account "${attackerIdentity}" also got a successful response at ${method} ${endpoint}, but its content differs from the owner's. This is often each account seeing its own data; review the differences to be sure "${attackerIdentity}" is not partially reading "${ownerIdentity}"'s object.`;
+  } else { outcome = 'inconclusive'; }
+
+  if (!title) return { outcome, note: outcome === 'protected' ? `"${attackerIdentity}" was blocked (${attackerResponse.status ?? 'redirect'}) — object-level authorization held.` : outcome === 'baseline-failed' ? `The owner request failed (${ownerResponse.status ?? 'unknown'}); nothing to compare. The app may use an Authorization header rather than cookies.` : `"${attackerIdentity}" returned HTTP ${attackerResponse.status}. Review manually.` };
+  const finding = { id: uid(), source: 'Cross-account test', title, category: 'IDOR', status, endpoint, method, sourceIdentity: ownerIdentity, targetIdentity: attackerIdentity, originalIdentifier: identifier ?? null, modifiedIdentifier: identifier ?? null,
+    severity, confidence, semanticDiff: d.changes, requestRefs, sensitiveSignals: stripValues(sig),
+    impact, remediation: 'Enforce object-level authorization: check that the session owns the requested object before returning it.',
+    reproduction: [`Sign in as "${ownerIdentity}" and open ${method} ${endpoint}.`, `In a separate session signed in as "${attackerIdentity}", request the same URL.`, `Compare the two responses (see semantic diff). Confirm the returned object belongs to "${ownerIdentity}".`],
+    createdAt: Date.now(), updatedAt: Date.now() };
+  return { outcome, note: impact, finding };
+}
+
 export function evaluatePrivilegeReview({ endpoint, method = 'GET', kind, lowIdentity, highIdentity, lowResponse, highResponse, requestRefs = {} }) {
   const d = compare(lowResponse, highResponse);
   const lowDenied = lowResponse.status === 401 || lowResponse.status === 403 || (isRedirect(lowResponse.status) && DENIAL_HINT.test(String(lowResponse.location ?? '')));

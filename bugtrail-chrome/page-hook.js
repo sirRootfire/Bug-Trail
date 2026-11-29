@@ -8,7 +8,7 @@
 (() => {
   const TAG = '__bugtrail_net__';
   const MAX = 300000;
-  const post = (detail) => { try { window.postMessage({ __bugtrail: true, kind: 'network', detail }, '*'); } catch { /* ignore */ } };
+  const post = (detail) => { try { window.postMessage({ __bugtrail: true, kind: 'network', detail }, location.origin); } catch { /* ignore */ } };
   const safeText = async (res) => { try { const t = await res.clone().text(); return t.length > MAX ? t.slice(0, MAX) : t; } catch { return undefined; } };
 
   const origFetch = window.fetch;

@@ -7,7 +7,7 @@ async function refresh() {
     $('#d').className = `d ${s.capture.active ? 'on' : ''}`; $('#s').textContent = s.capture.active ? 'Capture active' : 'Capture stopped';
     $('#t').textContent = s.settings.scopes.length ? `Scope: ${s.settings.scopes.map((x) => x.hostname).join(', ')}` : 'No scope configured — open Workspace → Settings';
     const need = s.findings.filter((f) => ['Potential', 'Needs Verification'].includes(f.status)).length;
-    $('#c').innerHTML = [[s.requests.length, 'Requests'], [endpoints.length, 'Endpoints'], [s.identifiers.length, 'Identifiers'], [need, 'To review']].map(([n, l]) => `<div><b>${n}</b>${l}</div>`).join('');
+    $('#c').innerHTML = [[s.requests.length, 'Requests'], [endpoints.length, 'Endpoints'], [s.identifiers.length, 'Identifiers'], [need, 'To review']].map(([n, l]) => `<div><b>${n}</b><span>${l}</span></div>`).join('');
     $('#tg').textContent = s.capture.active ? 'Stop capture' : 'Start capture'; $('#e').textContent = '';
   } catch (e) { $('#e').textContent = String(e.message ?? e); }
 }
