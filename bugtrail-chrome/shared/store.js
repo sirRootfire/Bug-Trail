@@ -3,7 +3,7 @@ const KEY = 'bugtrail.v2';
 export const DEFAULTS = () => ({
   settings: {
     captureBodies: false, maxRequests: 3000, maskSecrets: true, retentionDays: 14, theme: 'dark', density: 'comfortable',
-    pageHookEnabled: true, enhancedInspection: false,
+    pageHookEnabled: true, enhancedInspection: false, passiveChecks: true, guideHidden: false,
     autoReview: { maxPerRun: 5, maxRunsPer30m: 10, methods: ['GET'], followRedirects: false },
     scopes: [], excluded: [],
   },

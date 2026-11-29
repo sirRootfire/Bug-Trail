@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BugTrail Team Guide</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#5b6472; --line:#e3e6ea; --accent:#3b6fd8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181c; --card:#1e2126; --ink:#d8dbe0; --muted:#8b919c; --line:#2f343c; --accent:#6ea8d8; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif; }
+  .wrap { max-width:900px; margin:0 auto; padding:32px 16px; }
+  h1 { margin:0 } .sub { color:var(--muted); margin:4px 0 24px }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin:16px 0; }
+  h2 { margin:0 0 10px; font-size:19px }
+  code, pre { background:var(--bg); border:1px solid var(--line); border-radius:5px; padding:1px 5px; }
+  pre { padding:10px; overflow:auto }
+  table { border-collapse:collapse; width:100% } th, td { border:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top }
+  .warn { border-left:4px solid #d68910 } a { color:var(--accent) }
+</style>
+</head>
+<body><div class="wrap">
+<h1>🧪 BugTrail Team Guide</h1>
+<p class="sub">Version 0.4.0 · Authorized access-control testing in the browser. Full docs: <code>START_HERE.md</code>, <code>BUGTRAIL_TEAM_GUIDE.md</code>, Arabic: <code>QUICK_TEST_START.md</code>.</p>
+
+<section class="warn"><b>Authorized use only.</b> Test only applications you own or have written permission to test. Active tests send real requests; use dedicated test accounts. The practice site is intentionally vulnerable and binds to 127.0.0.1.</section>
+
+<section>
+<h2>1. Start the practice site</h2>
+<pre>docker compose up -d --build
+# or, without Docker (Node.js 18+):
+node bugtrail-chrome/core/test-server.js</pre>
+<p>Open <code>http://localhost:3000/test-website.html</code>. The site has 11 test sections.</p>
+</section>
+
+<section>
+<h2>2. Install the extension</h2>
+<p>Open <code>chrome://extensions</code> → turn on <b>Developer mode</b> → <b>Load unpacked</b> → select <code>bugtrail-chrome</code> → click the icon → <b>Workspace</b>.</p>
+</section>
+
+<section>
+<h2>3. Follow the Getting-started checklist (Overview page)</h2>
+<table>
+<tr><th>#</th><th>Step</th><th>How</th></tr>
+<tr><td>1</td><td>Set the target scope</td><td>Pick <code>localhost</code> → <b>Add to scope</b></td></tr>
+<tr><td>2</td><td>Start capture</td><td><b>Start capture</b></td></tr>
+<tr><td>3</td><td>Reload the target tab</td><td><b>Reload in-scope tabs</b></td></tr>
+<tr><td>4</td><td>Browse the application</td><td>Section 1: user 2 then user 1, orders 1002 then 1001; sections 2, 4, 5, 7; section 11: log in, get profile, trigger error</td></tr>
+<tr><td>5</td><td>Run a suggested test</td><td>Auto Review → Suggested tests → <b>Preview</b> → choose tab → approve → run</td></tr>
+<tr><td>6</td><td>Verify findings</td><td>Findings → open each one → set Verified / False Positive</td></tr>
+<tr><td>7</td><td>Export the report</td><td>Reports → HTML report → Download → Print → Save as PDF</td></tr>
+</table>
+</section>
+
+<section>
+<h2>4. What BugTrail finds</h2>
+<table>
+<tr><th>Feature</th><th>Sends requests?</th><th>Example on the practice site</th></tr>
+<tr><td>Passive checks</td><td>No</td><td>Missing CSP, framing allowed, weak <code>sessionid</code> cookie, token in URL, Node.js stack trace</td></tr>
+<tr><td>Sensitive data signals</td><td>No</td><td>Password on <code>/api/users/2</code>, API keys on <code>/api/integrations</code> (redacted)</td></tr>
+<tr><td>Suggested tests (IDOR)</td><td>GET, after approval</td><td><code>/api/users/1</code> vs <code>2</code> → password of another user</td></tr>
+<tr><td>Two-account IDOR test</td><td>GET, after approval</td><td>Replay account A's URLs from account B's session (two browser profiles) → B reaches A's object</td></tr>
+<tr><td>Check without login</td><td>GET, after approval</td><td><code>/api/me</code> = login required; <code>/api/users/{id}</code> = responds without login</td></tr>
+<tr><td>Mass Assignment Review</td><td>Write, after approval, test account only</td><td><code>role=admin</code> accepted by <code>/api/users/update</code></td></tr>
+<tr><td>Privilege Review</td><td>GET, after approval</td><td>Same URL from 2–5 logged-in tabs (use separate browser profiles)</td></tr>
+</table>
+</section>
+
+<section>
+<h2>5. Reports for clients</h2>
+<p>HTML (print to PDF), Markdown or JSON. Each report has an executive summary with an overall risk rating, a severity overview, a "fix first" list, OWASP API Top 10 2023 and OWASP Top 10 2021 mapping, steps to reproduce and recommendations. Secrets are redacted and false positives are left out by default.</p>
+</section>
+
+<section>
+<h2>6. Troubleshooting</h2>
+<table>
+<tr><th>Problem</th><th>Fix</th></tr>
+<tr><td>No traffic</td><td>Set scope, start capture, then reload the target tab</td></tr>
+<tr><td>"Content script unavailable"</td><td>Reload the target tab</td></tr>
+<tr><td>No suggested tests</td><td>Open two records of the same type (user 1 and user 2)</td></tr>
+<tr><td>Check without login: "could not test"</td><td>The app uses an Authorization header; only cookie sessions are covered</td></tr>
+</table>
+</section>
+</div></body>
+</html>
